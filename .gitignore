@@ -1,0 +1,64 @@
+# Built application files
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# Gradle
+.gradle/
+build/
+**/build/
+
+# Kotlin
+.kotlin/
+
+# Local configuration (SDK path, etc.)
+local.properties
+
+# Proguard / R8
+proguard/
+
+# Logs, memory dumps & profiling
+*.log
+*.hprof
+*.prof
+lint-results*.html
+lint-results*.xml
+
+# Android Studio / IntelliJ IDEA
+*.iml
+.idea/caches/
+.idea/libraries/
+.idea/shelf/
+.idea/httpRequests/
+.idea/tasks.xml
+.idea/usage.statistics.xml
+.idea/workspace.xml
+.idea/modules.xml
+.idea/navEditor.xml
+.idea/assetWizardSettings.xml
+.idea/deploymentTargetSelector.xml
+.idea/deviceManager.xml
+.idea/render.experimental.xml
+.idea/AndroidProjectSystem.xml
+.navigation/
+captures/
+
+# Native / NDK build
+.externalNativeBuild/
+.cxx/
+
+# Signing keys & secrets (keep out of git)
+*.jks
+*.keystore
+keystore.properties
+
+# OS & Editor temporary files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~
+.vscode/
