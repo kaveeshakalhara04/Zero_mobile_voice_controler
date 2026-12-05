@@ -3,6 +3,7 @@ package com.example.zer0
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import android.os.Build
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 
@@ -19,7 +20,7 @@ class UnlockAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // අවශ්‍ය නම් window events handle කරන්න පුළුවන්
+        // Optional window event handling
     }
 
     override fun onInterrupt() {
@@ -51,5 +52,25 @@ class UnlockAccessibilityService : AccessibilityService() {
             .build()
 
         dispatchGesture(gesture, null, null)
+    }
+
+    fun performHome() {
+        performGlobalAction(GLOBAL_ACTION_HOME)
+    }
+
+    fun performBack() {
+        performGlobalAction(GLOBAL_ACTION_BACK)
+    }
+
+    fun openNotifications() {
+        performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+    }
+
+    fun lockDeviceScreen(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+        } else {
+            false
+        }
     }
 }

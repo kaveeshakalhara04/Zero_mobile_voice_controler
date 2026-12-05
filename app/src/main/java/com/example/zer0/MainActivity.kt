@@ -15,7 +15,6 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.view.View
 import android.widget.Button
-import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,9 +24,13 @@ import androidx.core.content.ContextCompat
 class MainActivity : AppCompatActivity() {
 
     private lateinit var voicePrintManager: VoicePrintManager
+    private lateinit var mainOrb: SiriOrbView
     private lateinit var tvVoiceStatus: TextView
+    private lateinit var tvServiceBadge: TextView
     private lateinit var btnEnroll: Button
     private lateinit var btnReset: Button
+    private lateinit var btnOverlay: Button
+    private lateinit var btnAccessibility: Button
     private lateinit var btnBatteryOpt: Button
     private var pendingAction: (() -> Unit)? = null
 
@@ -43,57 +46,51 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
         voicePrintManager = VoicePrintManager(this)
+        mainOrb = findViewById(R.id.mainOrb)
+        tvVoiceStatus = findViewById(R.id.tvVoiceStatus)
+        tvServiceBadge = findViewById(R.id.tvServiceBadge)
+        btnEnroll = findViewById(R.id.btnEnroll)
+        btnReset = findViewById(R.id.btnReset)
+        btnOverlay = findViewById(R.id.btnOverlay)
+        btnAccessibility = findViewById(R.id.btnAccessibility)
+        btnBatteryOpt = findViewById(R.id.btnBatteryOpt)
 
-        tvVoiceStatus = TextView(this).apply {
-            textSize = 16f
-            setPadding(0, 0, 0, 24)
+        mainOrb.setOrbState(SiriOrbView.State.IDLE)
+        mainOrb.setOnClickListener {
+            withMicPermission { triggerSiriManually() }
         }
 
-        btnEnroll = Button(this).apply {
-            text = "Enroll My Voice (Say \"Hey Zero\")"
-            setOnClickListener {
-                withMicPermission { startVoiceEnrollment() }
-            }
+        btnEnroll.setOnClickListener {
+            withMicPermission { startVoiceEnrollment() }
         }
 
-        btnReset = Button(this).apply {
-            text = "Reset Registered Voice"
-            setOnClickListener {
-                voicePrintManager.clearEnrollment()
-                Toast.makeText(this@MainActivity, "Voice reset. You can now enroll again.", Toast.LENGTH_SHORT).show()
-                refreshUI()
-            }
+        btnReset.setOnClickListener {
+            voicePrintManager.clearEnrollment()
+            Toast.makeText(this, "Voice reset. You can now enroll again.", Toast.LENGTH_SHORT).show()
+            refreshUI()
         }
 
-        val btnAccessibility = Button(this).apply {
-            text = "Enable Accessibility (Screen Wake/Swipe)"
-            setOnClickListener {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }
+        findViewById<Button>(R.id.btnTalkNow).setOnClickListener {
+            withMicPermission { triggerSiriManually() }
         }
 
-        btnBatteryOpt = Button(this).apply {
-            text = "Allow Background Running (No Battery Restriction)"
-            setOnClickListener {
-                requestIgnoreBatteryOptimizations()
-            }
+        btnOverlay.setOnClickListener {
+            requestOverlayPermission()
         }
 
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 120, 48, 48)
-            addView(tvVoiceStatus)
-            addView(btnEnroll)
-            addView(btnReset)
-            addView(btnAccessibility)
-            addView(btnBatteryOpt)
+        btnAccessibility.setOnClickListener {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
 
-        setContentView(layout)
+        btnBatteryOpt.setOnClickListener {
+            requestIgnoreBatteryOptimizations()
+        }
+
         refreshUI()
 
-        // Voice enroll කරලා තියෙනවා නම් සහ permissions තියෙනවා නම් automatically service එක start කරනවා
         if (voicePrintManager.isEnrolled()) {
             checkAndAutoStartService()
         }
@@ -107,15 +104,66 @@ class MainActivity : AppCompatActivity() {
     private fun refreshUI() {
         val enrolled = voicePrintManager.isEnrolled()
         if (enrolled) {
-            tvVoiceStatus.text = "Voice Status: Enrolled & Locked\n(Only YOUR voice wakes up Zer0. Phone will listen even when screen is locked.)"
+            tvVoiceStatus.text = "Enrolled & Locked — Only YOUR voice wakes Zer0 (even when screen is locked)."
             btnEnroll.visibility = View.GONE
             btnReset.visibility = View.VISIBLE
+            tvServiceBadge.text = "Active • Say \"Hey Zero\" or tap Orb"
+            mainOrb.setOrbState(SiriOrbView.State.LISTENING)
         } else {
-            tvVoiceStatus.text = "Voice Status: Not Enrolled\n(Please enroll your voice once to lock recognition to your voice only.)"
+            tvVoiceStatus.text = "Not Enrolled — Enroll your voice once so Zer0 responds only to you."
             btnEnroll.visibility = View.VISIBLE
             btnEnroll.isEnabled = true
             btnEnroll.text = "Enroll My Voice (Say \"Hey Zero\")"
             btnReset.visibility = View.GONE
+            tvServiceBadge.text = "Setup Required • Tap Enroll below"
+            mainOrb.setOrbState(SiriOrbView.State.IDLE)
+        }
+
+        val overlayGranted = Settings.canDrawOverlays(this)
+        btnOverlay.text = if (overlayGranted) {
+            "Display Over Other Apps: Enabled ✓"
+        } else {
+            "Enable Display Over Other Apps (Required for Popup)"
+        }
+
+        val accEnabled = UnlockAccessibilityService.instance != null
+        btnAccessibility.text = if (accEnabled) {
+            "Accessibility Service: Enabled ✓"
+        } else {
+            "Enable Accessibility (Lock / Unlock / Home)"
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            btnBatteryOpt.text = if (pm.isIgnoringBatteryOptimizations(packageName)) {
+                "Background Running: Unrestricted ✓"
+            } else {
+                "Allow Background Running (No Battery Restriction)"
+            }
+        }
+    }
+
+    private fun triggerSiriManually() {
+        startVoiceService()
+        val intent = Intent(this, VoiceControlService::class.java).apply {
+            action = VoiceControlService.ACTION_MANUAL_WAKE
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(intent)
+        } else {
+            startService(intent)
+        }
+    }
+
+    private fun requestOverlayPermission() {
+        if (!Settings.canDrawOverlays(this)) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
+        } else {
+            Toast.makeText(this, "Display over other apps is already enabled", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -167,6 +215,8 @@ class MainActivity : AppCompatActivity() {
     private fun startVoiceEnrollment() {
         btnEnroll.isEnabled = false
         btnEnroll.text = "Listening... Say \"Hey Zero\" now (2s)"
+        mainOrb.setOrbState(SiriOrbView.State.LISTENING)
+        mainOrb.setAudioLevel(0.8f)
 
         Thread {
             val sampleRate = 16000
@@ -179,7 +229,7 @@ class MainActivity : AppCompatActivity() {
             )
 
             val recorder = AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC,
                 sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
@@ -200,7 +250,7 @@ class MainActivity : AppCompatActivity() {
             val success = offset > 0 && voicePrintManager.enrollSamples(listOf(buffer), sampleRate)
             runOnUiThread {
                 if (success) {
-                    Toast.makeText(this, "Voice enrolled successfully! Service started automatically.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Voice enrolled! Say \"Hey Zero\" anytime.", Toast.LENGTH_LONG).show()
                     startVoiceService()
                 } else {
                     Toast.makeText(this, "Failed to record clear voice. Please try again.", Toast.LENGTH_SHORT).show()
