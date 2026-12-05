@@ -2,6 +2,7 @@ package com.example.zer0
 
 import android.content.Context
 import android.util.Log
+import androidx.core.content.edit
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.ln
@@ -26,7 +27,7 @@ class VoicePrintManager(context: Context) {
     fun isEnrolled(): Boolean = prefs.contains(KEY_FEATURES)
 
     fun clearEnrollment() {
-        prefs.edit().remove(KEY_FEATURES).apply()
+        prefs.edit { remove(KEY_FEATURES) }
     }
 
     fun enrollSamples(samples: List<ShortArray>, sampleRate: Int = 16000): Boolean {
@@ -42,7 +43,7 @@ class VoicePrintManager(context: Context) {
         normalize(avg)
 
         val serialized = avg.joinToString(",")
-        prefs.edit().putString(KEY_FEATURES, serialized).apply()
+        prefs.edit { putString(KEY_FEATURES, serialized) }
         Log.d("VoicePrint", "Enrolled vector: $serialized")
         return true
     }

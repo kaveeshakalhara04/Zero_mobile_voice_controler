@@ -14,6 +14,7 @@ import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 
 class AssistantDialogActivity : AppCompatActivity() {
 
@@ -101,28 +102,25 @@ class AssistantDialogActivity : AppCompatActivity() {
 
         siriOrb.setOrbState(SiriOrbView.State.LISTENING)
         animateCardIn()
-
-        val initialPrompt = intent.getStringExtra(EXTRA_FEEDBACK) ?: "Go ahead, I'm listening..."
-        tvFeedback.text = initialPrompt
+        applyIntentState(intent)
 
         setupSuggestionChip(R.id.chipTime, "what time is it")
         setupSuggestionChip(R.id.chipFlashlight, "flashlight on")
         setupSuggestionChip(R.id.chipBattery, "battery level")
         setupSuggestionChip(R.id.chipYouTube, "open youtube")
 
-        val filter = IntentFilter(ACTION_UPDATE_GUI)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(updateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(updateReceiver, filter)
-        }
+        ContextCompat.registerReceiver(
+            this,
+            updateReceiver,
+            IntentFilter(ACTION_UPDATE_GUI),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
 
         findViewById<View>(R.id.rootContainer).setOnClickListener {
             closeWithSleep()
         }
 
         siriOrb.setOnClickListener {
-            // Re-extend listening window when tapping the orb
             handler.removeCallbacks(dismissRunnable)
             handler.postDelayed(dismissRunnable, 12000)
             tvStatus.text = "Listening"
@@ -131,6 +129,23 @@ class AssistantDialogActivity : AppCompatActivity() {
         }
 
         handler.postDelayed(dismissRunnable, 12000)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        applyIntentState(intent)
+        handler.removeCallbacks(dismissRunnable)
+        handler.postDelayed(dismissRunnable, 12000)
+    }
+
+    private fun applyIntentState(intent: Intent?) {
+        val initialPrompt = intent?.getStringExtra(EXTRA_FEEDBACK) ?: "Go ahead, I'm listening..."
+        val initialStatus = intent?.getStringExtra(EXTRA_STATUS) ?: "Listening"
+        tvFeedback.text = initialPrompt
+        tvStatus.text = initialStatus
+        tvHeardText.text = "Say a command..."
+        siriOrb.setOrbState(SiriOrbView.State.LISTENING)
     }
 
     private fun setupSuggestionChip(viewId: Int, command: String) {

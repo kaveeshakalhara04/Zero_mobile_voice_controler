@@ -1,5 +1,6 @@
 package com.example.zer0
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.KeyguardManager
 import android.app.Notification
@@ -10,6 +11,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioFormat
@@ -29,6 +32,8 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
@@ -92,9 +97,24 @@ class VoiceControlService : Service(), TextToSpeech.OnInitListener {
 
     override fun onCreate() {
         super.onCreate()
+        if (!hasRecordAudioPermission()) {
+            Log.e("VoiceControl", "RECORD_AUDIO permission missing; stopping VoiceControlService.")
+            stopSelf()
+            return
+        }
         voicePrintManager = VoicePrintManager(this)
         createNotificationChannels()
-        startForeground(notificationId, buildNotification("Say \"Hey Zero\" to wake..."))
+        val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        } else {
+            0
+        }
+        ServiceCompat.startForeground(
+            this,
+            notificationId,
+            buildNotification("Say \"Hey Zero\" to wake..."),
+            fgType
+        )
         acquireWakeLock()
         tts = TextToSpeech(this, this)
         initVoskModel()
@@ -159,7 +179,9 @@ class VoiceControlService : Service(), TextToSpeech.OnInitListener {
         return START_STICKY
     }
 
+    @SuppressLint("WakelockTimeout")
     private fun acquireWakeLock() {
+        // Foreground wake-word service intentionally keeps CPU awake while user keeps assistant active
         val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = powerManager.newWakeLock(
             PowerManager.PARTIAL_WAKE_LOCK,
@@ -344,11 +366,13 @@ class VoiceControlService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun playSiriChime() {
+        var toneGen: ToneGenerator? = null
         try {
-            val toneGen = ToneGenerator(AudioManager.STREAM_MUSIC, 75)
+            toneGen = ToneGenerator(AudioManager.STREAM_MUSIC, 75)
             toneGen.startTone(ToneGenerator.TONE_PROP_BEEP2, 160)
             handler.postDelayed({ toneGen.release() }, 250)
         } catch (e: Exception) {
+            toneGen?.release()
             Log.w("VoiceCommand", "Chime failed: ${e.message}")
         }
     }
@@ -377,7 +401,26 @@ class VoiceControlService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun hasRecordAudioPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun hasNotificationPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
     private fun showFullScreenWakeNotification(activityIntent: Intent, message: String) {
+        if (!hasNotificationPermission()) return
         val fullScreenPendingIntent = PendingIntent.getActivity(
             this,
             100,
@@ -678,29 +721,28 @@ class VoiceControlService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun updateNotification(contentText: String) {
+        if (!hasNotificationPermission()) return
         val manager = getSystemService(NotificationManager::class.java)
         manager.notify(notificationId, buildNotification(contentText))
     }
 
     private fun createNotificationChannels() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = getSystemService(NotificationManager::class.java)
-            val serviceChannel = NotificationChannel(
-                channelId,
-                "Offline Voice Control",
-                NotificationManager.IMPORTANCE_LOW
-            )
-            manager.createNotificationChannel(serviceChannel)
+        val manager = getSystemService(NotificationManager::class.java)
+        val serviceChannel = NotificationChannel(
+            channelId,
+            "Offline Voice Control",
+            NotificationManager.IMPORTANCE_LOW
+        )
+        manager.createNotificationChannel(serviceChannel)
 
-            val alertChannel = NotificationChannel(
-                alertChannelId,
-                "Zer0 Siri Wake Popup",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                setSound(null, null)
-            }
-            manager.createNotificationChannel(alertChannel)
+        val alertChannel = NotificationChannel(
+            alertChannelId,
+            "Zer0 Siri Wake Popup",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            setSound(null, null)
         }
+        manager.createNotificationChannel(alertChannel)
     }
 
     private fun buildNotification(contentText: String): Notification {
@@ -715,7 +757,12 @@ class VoiceControlService : Service(), TextToSpeech.OnInitListener {
     override fun onDestroy() {
         isListening.set(false)
         listenThread?.interrupt()
-        audioRecord?.stop()
+        try {
+            if (audioRecord?.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                audioRecord?.stop()
+            }
+        } catch (_: IllegalStateException) {
+        }
         audioRecord?.release()
         recognizer?.close()
         tts?.stop()

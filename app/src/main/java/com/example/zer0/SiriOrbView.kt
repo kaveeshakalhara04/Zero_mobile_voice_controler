@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
@@ -16,7 +17,8 @@ import kotlin.math.sin
 
 /**
  * Custom animated Apple Siri-style glowing orb view that reacts smoothly
- * to real-time microphone audio amplitude and assistant state.
+ * to real-time microphone audio amplitude and assistant state without
+ * per-frame allocations in onDraw.
  */
 class SiriOrbView @JvmOverloads constructor(
     context: Context,
@@ -35,14 +37,49 @@ class SiriOrbView @JvmOverloads constructor(
     private var currentLevel = 0.15f
     private var phase = 0f
 
-    private val outerGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val outerGlowShader = RadialGradient(
+        0f, 0f, 1f,
+        intArrayOf(
+            Color.argb(130, 108, 92, 231),
+            Color.argb(70, 0, 210, 255),
+            Color.TRANSPARENT
+        ),
+        floatArrayOf(0.2f, 0.65f, 1f),
+        Shader.TileMode.CLAMP
+    )
+
+    private val coreShader = RadialGradient(
+        0f, 0f, 1f,
+        intArrayOf(
+            Color.argb(245, 255, 255, 255),
+            Color.argb(190, 165, 243, 252),
+            Color.TRANSPARENT
+        ),
+        floatArrayOf(0f, 0.55f, 1f),
+        Shader.TileMode.CLAMP
+    )
+
+    private val outerMatrix = Matrix()
+    private val coreMatrix = Matrix()
+
+    private val outerGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = outerGlowShader
+        maskFilter = BlurMaskFilter(28f, BlurMaskFilter.Blur.NORMAL)
+    }
+
     private val blobPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
+        maskFilter = BlurMaskFilter(12f, BlurMaskFilter.Blur.NORMAL)
     }
-    private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = coreShader
+    }
+
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 3f
+        color = Color.argb(110, 255, 255, 255)
     }
 
     private val blobColors = intArrayOf(
@@ -54,8 +91,6 @@ class SiriOrbView @JvmOverloads constructor(
 
     init {
         setLayerType(LAYER_TYPE_SOFTWARE, null)
-        outerGlowPaint.maskFilter = BlurMaskFilter(28f, BlurMaskFilter.Blur.NORMAL)
-        blobPaint.maskFilter = BlurMaskFilter(12f, BlurMaskFilter.Blur.NORMAL)
     }
 
     fun setAudioLevel(level: Float) {
@@ -76,7 +111,6 @@ class SiriOrbView @JvmOverloads constructor(
         val maxR = min(cx, cy) * 0.85f
         if (maxR <= 0f) return
 
-        // Smoothly interpolate audio level & advance wave phase
         currentLevel += (targetLevel - currentLevel) * 0.22f
         val speed = when (state) {
             State.IDLE -> 0.03f
@@ -94,17 +128,11 @@ class SiriOrbView @JvmOverloads constructor(
         val baseR = maxR * pulseScale
 
         // 1. Ambient outer halo
-        outerGlowPaint.shader = RadialGradient(
-            cx, cy, baseR * 1.35f,
-            intArrayOf(
-                Color.argb(130, 108, 92, 231),
-                Color.argb(70, 0, 210, 255),
-                Color.TRANSPARENT
-            ),
-            floatArrayOf(0.2f, 0.65f, 1f),
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawCircle(cx, cy, baseR * 1.35f, outerGlowPaint)
+        val outerR = baseR * 1.35f
+        outerMatrix.setScale(outerR, outerR)
+        outerMatrix.postTranslate(cx, cy)
+        outerGlowShader.setLocalMatrix(outerMatrix)
+        canvas.drawCircle(cx, cy, outerR, outerGlowPaint)
 
         // 2. Rotating overlapping color lobes (Siri liquid effect)
         for (i in blobColors.indices) {
@@ -119,20 +147,13 @@ class SiriOrbView @JvmOverloads constructor(
         }
 
         // 3. Bright luminous inner core
-        corePaint.shader = RadialGradient(
-            cx, cy, baseR * 0.6f,
-            intArrayOf(
-                Color.argb(245, 255, 255, 255),
-                Color.argb(190, 165, 243, 252),
-                Color.TRANSPARENT
-            ),
-            floatArrayOf(0f, 0.55f, 1f),
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawCircle(cx, cy, baseR * 0.6f, corePaint)
+        val coreR = baseR * 0.6f
+        coreMatrix.setScale(coreR, coreR)
+        coreMatrix.postTranslate(cx, cy)
+        coreShader.setLocalMatrix(coreMatrix)
+        canvas.drawCircle(cx, cy, coreR, corePaint)
 
         // 4. Subtle crisp Siri edge ring
-        ringPaint.color = Color.argb(110, 255, 255, 255)
         canvas.drawCircle(cx, cy, baseR * 0.92f, ringPaint)
 
         postInvalidateOnAnimation()
